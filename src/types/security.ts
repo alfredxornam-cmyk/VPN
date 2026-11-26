@@ -153,5 +153,6 @@ export interface ApkBuildConfig {
   includeWifiScanner: boolean;
   includeDohPinning: boolean;
   includeArpWatchdog: boolean;
+  includePgpMessaging: boolean;
   defaultCipher: 'ChaCha20-Poly1305' | 'AES-256-GCM';
 }

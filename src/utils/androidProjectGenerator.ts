@@ -105,7 +105,13 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0")
+    implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0")${
+      config.includePgpMessaging
+        ? `
+    implementation("org.bouncycastle:bcprov-jdk18on:1.78.1")
+    implementation("org.bouncycastle:bcpg-jdk18on:1.78.1")`
+        : ''
+    }
 }
 `;
 
@@ -453,6 +459,103 @@ cp "\${APK_PATH}" ./alfreds-security.apk
 echo "[+] Ready on your laptop: $(pwd)/alfreds-security.apk"
 `;
 
+  const pgpVaultKt = `package ${config.packageName}.crypto
+
+import android.content.Context
+import org.bouncycastle.bcpg.ArmoredOutputStream
+import org.bouncycastle.bcpg.HashAlgorithmTags
+import org.bouncycastle.bcpg.SymmetricKeyAlgorithmTags
+import org.bouncycastle.jce.provider.BouncyCastleProvider
+import org.bouncycastle.openpgp.PGPEncryptedData
+import org.bouncycastle.openpgp.PGPEncryptedDataGenerator
+import org.bouncycastle.openpgp.PGPKeyRingGenerator
+import org.bouncycastle.openpgp.PGPLiteralData
+import org.bouncycastle.openpgp.PGPPublicKey
+import org.bouncycastle.openpgp.PGPSignature
+import org.bouncycastle.openpgp.operator.jcajce.JcaKeyPairGenerator
+import org.bouncycastle.openpgp.operator.jcajce.JcaPGPContentSignerBuilder
+import org.bouncycastle.openpgp.operator.jcajce.JcaPGPDigestCalculatorProviderBuilder
+import org.bouncycastle.openpgp.operator.jcajce.JcaPGPKeyPair
+import org.bouncycastle.openpgp.operator.jcajce.JcePBESecretKeyEncryptorBuilder
+import org.bouncycastle.openpgp.operator.jcajce.JcePGPDataEncryptorBuilder
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.security.KeyPairGenerator
+import java.security.SecureRandom
+import java.security.Security
+import java.util.Date
+
+/**
+ * Generates local OpenPGP RSA/ECC keypairs on the Android device (e.g. Tecno Camon 20)
+ * and encrypts/decrypts text payloads with AES-256 symmetric session keys.
+ */
+class PgpVaultManager(private val context: Context) {
+
+    init {
+        if (Security.getProvider(BouncyCastleProvider.PROVIDER_NAME) == null) {
+            Security.addProvider(BouncyCastleProvider())
+        }
+    }
+
+    fun generateLocalKeyPair(identity: String, passphrase: CharArray): Pair<File, File> {
+        val kpg = KeyPairGenerator.getInstance("RSA", "BC")
+        kpg.initialize(4096, SecureRandom())
+        val masterPair = JcaPGPKeyPair(PGPPublicKey.RSA_GENERAL, kpg.generateKeyPair(), Date())
+
+        val sha1Calc = JcaPGPDigestCalculatorProviderBuilder().build().get(HashAlgorithmTags.SHA1)
+        val signer = JcaPGPContentSignerBuilder(masterPair.publicKey.algorithm, HashAlgorithmTags.SHA256)
+        val secretEncryptor = JcePBESecretKeyEncryptorBuilder(PGPEncryptedData.AES_256, sha1Calc)
+            .setProvider("BC")
+            .build(passphrase)
+
+        val ringGen = PGPKeyRingGenerator(
+            PGPSignature.POSITIVE_CERTIFICATION,
+            masterPair,
+            identity,
+            sha1Calc,
+            null,
+            null,
+            signer,
+            secretEncryptor
+        )
+
+        val pubFile = File(context.filesDir, "alfreds_public.asc")
+        val secFile = File(context.filesDir, "alfreds_private.asc")
+
+        ArmoredOutputStream(pubFile.outputStream()).use { aos ->
+            ringGen.generatePublicKeyRing().encode(aos)
+        }
+        ArmoredOutputStream(secFile.outputStream()).use { aos ->
+            ringGen.generateSecretKeyRing().encode(aos)
+        }
+        return pubFile to secFile
+    }
+
+    fun encryptTextArmored(plaintext: ByteArray, recipientKey: PGPPublicKey): String {
+        val out = ByteArrayOutputStream()
+        ArmoredOutputStream(out).use { armored ->
+            val encGen = PGPEncryptedDataGenerator(
+                JcePGPDataEncryptorBuilder(SymmetricKeyAlgorithmTags.AES_256)
+                    .setWithIntegrityPacket(true)
+                    .setSecureRandom(SecureRandom())
+                    .setProvider("BC")
+            )
+            encGen.addMethod(
+                org.bouncycastle.openpgp.operator.jcajce.JcePublicKeyKeyEncryptionMethodGenerator(recipientKey)
+                    .setProvider("BC")
+            )
+            encGen.open(armored, ByteArray(4096)).use { encOut ->
+                val literalGen = org.bouncycastle.openpgp.PGPLiteralDataGenerator()
+                literalGen.open(encOut, PGPLiteralData.UTF8, "message.txt", plaintext.size.toLong(), Date()).use { litOut ->
+                    litOut.write(plaintext)
+                }
+            }
+        }
+        return out.toString(Charsets.UTF_8.name())
+    }
+}
+`;
+
   return [
     { path: 'BUILD_APK.md', content: buildMd },
     { path: 'build-and-send-kali.sh', content: kaliScriptSh },
@@ -465,6 +568,9 @@ echo "[+] Ready on your laptop: $(pwd)/alfreds-security.apk"
       : []),
     ...(config.includeWifiScanner
       ? [{ path: `app/src/main/java/${pkgPath}/scanner/WifiThreatScanner.kt`, content: wifiScannerKt }]
+      : []),
+    ...(config.includePgpMessaging
+      ? [{ path: `app/src/main/java/${pkgPath}/crypto/PgpVaultManager.kt`, content: pgpVaultKt }]
       : []),
   ];
 }

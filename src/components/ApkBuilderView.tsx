@@ -6,6 +6,7 @@ import {
   Download,
   FolderOutput,
   Info,
+  Monitor,
   Package,
   QrCode,
   Share2,
@@ -16,9 +17,11 @@ import {
 import QRCode from 'qrcode';
 import { ApkBuildConfig } from '../types/security';
 import { generateAndroidProjectFiles } from '../utils/androidProjectGenerator';
+import { generateWindowsExeKitFiles } from '../utils/windowsExeGenerator';
 import { buildZipBlob } from '../utils/zipBuilder';
 import { BRAND_LOGO_SRC, BrandLogo } from './BrandLogo';
 import { PWAInstallButton } from './PWAInstallButton';
+import { SecureMessagingModule } from './SecureMessagingModule';
 
 type KaliMethod = 'usb_adb' | 'wifi_http' | 'bluetooth' | 'docker_laptop';
 
@@ -33,10 +36,14 @@ export const ApkBuilderView: React.FC = () => {
     includeWifiScanner: true,
     includeDohPinning: true,
     includeArpWatchdog: true,
+    includePgpMessaging: true,
     defaultCipher: 'ChaCha20-Poly1305',
   });
 
-  const files = useMemo(() => generateAndroidProjectFiles(config), [config]);
+  const [inspectorScope, setInspectorScope] = useState<'android' | 'windows'>('android');
+  const androidFiles = useMemo(() => generateAndroidProjectFiles(config), [config]);
+  const windowsFiles = useMemo(() => generateWindowsExeKitFiles(config), [config]);
+  const files = inspectorScope === 'windows' ? windowsFiles : androidFiles;
   const [selectedPath, setSelectedPath] = useState<string>('build-and-send-kali.sh');
   const [copied, setCopied] = useState(false);
   const [cmdCopied, setCmdCopied] = useState(false);
@@ -88,11 +95,21 @@ export const ApkBuilderView: React.FC = () => {
   }, [kaliMethod]);
 
   const handleDownloadZip = () => {
-    const blob = buildZipBlob(files);
+    const blob = buildZipBlob(androidFiles);
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
     a.download = `alfreds-security-camon20-android-project.zip`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadWindowsKit = () => {
+    const blob = buildZipBlob(windowsFiles);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `alfreds-security-windows-exe-kit.zip`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -226,7 +243,7 @@ export const ApkBuilderView: React.FC = () => {
         if (!res.ok) throw new Error('Unable to fetch .deb package');
         payloadBlob = await res.blob();
       } else {
-        payloadBlob = buildZipBlob(files);
+        payloadBlob = buildZipBlob(androidFiles);
       }
 
       if (winFs.showDirectoryPicker) {
@@ -297,6 +314,62 @@ export const ApkBuilderView: React.FC = () => {
           </a>
         </div>
       </section>
+
+      {/* Windows Desktop (.exe) Launcher & PGP Vault Kit */}
+      <section className="border border-zinc-800 bg-[#0D1211] rounded-lg p-4">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5 max-w-3xl">
+            <div className="w-10 h-10 rounded-md border border-cyan-500/40 bg-[#080B0A] flex items-center justify-center shrink-0">
+              <Monitor className="w-5 h-5 text-cyan-400" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-semibold text-zinc-100">
+                  Windows Desktop Executable Kit (.exe)
+                </h2>
+                <span className="text-xs font-mono text-cyan-400">
+                  alfreds-security.exe builder
+                </span>
+              </div>
+              <p className="text-xs text-zinc-300 mt-1 leading-relaxed">
+                Includes native Win32 C launcher (<code className="text-zinc-200">alfreds-security.c</code>),
+                standalone Python Tkinter PGP Vault (<code className="text-zinc-200">alfreds-security-win.py</code>),
+                and double-click <code className="text-cyan-300">build-windows-exe.bat</code> to compile a genuine
+                Windows PE <code className="text-cyan-300">.exe</code> via MinGW-w64 or PyInstaller on Windows 10/11
+                (cross-compiling Windows PE binaries is unavailable in this Linux container).
+              </p>
+              <div className="mt-2 text-xs font-mono text-zinc-400">
+                Kali cross-compile: x86_64-w64-mingw32-gcc -O2 alfreds-security.c -o alfreds-security.exe
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setInspectorScope('windows');
+                setSelectedPath('build-windows-exe.bat');
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 rounded-md transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <Code2 className="w-3.5 h-3.5 text-cyan-400" />
+              Inspect .exe Source
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadWindowsKit}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold border border-cyan-500/50 bg-cyan-500/15 text-cyan-300 hover:bg-cyan-500/25 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              Download Windows (.exe) Kit (.zip)
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Secure Messaging (Local Android PGP File Vault) */}
+      <SecureMessagingModule />
 
       {/* USB Cable Direct Download & Phone Sync */}
       <section className="border border-zinc-800 bg-[#0D1211] rounded-lg p-4 space-y-4">
@@ -623,6 +696,7 @@ export const ApkBuilderView: React.FC = () => {
                   ['includeWifiScanner', 'WifiManager Evil Twin Scanner'],
                   ['includeDohPinning', 'DNS-over-HTTPS UDP/53 Blocker'],
                   ['includeArpWatchdog', 'ARP & Gateway Watchdog'],
+                  ['includePgpMessaging', 'OpenPGP Local Keygen & File Vault'],
                 ] as const
               ).map(([field, label]) => (
                 <label
@@ -657,6 +731,36 @@ export const ApkBuilderView: React.FC = () => {
         <div className="lg:col-span-8 border border-zinc-800 bg-[#0D1211] rounded-lg overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-zinc-800 bg-[#090D0C]">
             <div className="flex items-center gap-2 overflow-x-auto">
+              <div className="inline-flex rounded border border-zinc-800 bg-[#080B0A] p-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInspectorScope('android');
+                    setSelectedPath('build-and-send-kali.sh');
+                  }}
+                  className={`px-2 py-0.5 text-[11px] font-medium rounded cursor-pointer whitespace-nowrap ${
+                    inspectorScope === 'android'
+                      ? 'bg-zinc-800 text-emerald-300'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  Android / Kali
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInspectorScope('windows');
+                    setSelectedPath('build-windows-exe.bat');
+                  }}
+                  className={`px-2 py-0.5 text-[11px] font-medium rounded cursor-pointer whitespace-nowrap ${
+                    inspectorScope === 'windows'
+                      ? 'bg-zinc-800 text-cyan-300'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  Windows (.exe)
+                </button>
+              </div>
               <Code2 className="w-4 h-4 text-zinc-400 shrink-0" />
               {files.map((f) => {
                 const shortName = f.path.split('/').pop();
