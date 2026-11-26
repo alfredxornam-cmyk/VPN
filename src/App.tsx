@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  Cable,
+  Cpu,
   Lock,
   Menu,
   Radar,
@@ -13,11 +15,17 @@ import {
   X,
 } from 'lucide-react';
 import { ApkBuilderView } from './components/ApkBuilderView';
+import { BrandLogo } from './components/BrandLogo';
 import { CountermeasuresView } from './components/CountermeasuresView';
 import { DeviceMitmView } from './components/DeviceMitmView';
+import { HardwareAuditorView } from './components/HardwareAuditorView';
+import { HardwareLinkView } from './components/HardwareLinkView';
 import { PacketGraph } from './components/PacketGraph';
+import { ProxyChainMode } from './components/ProxyChainMap';
 import { ProxyMeshView } from './components/ProxyMeshView';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { WifiScannerView } from './components/WifiScannerView';
+import { useOnlineStatus } from './hooks/usePWAInstall';
 import {
   HACKER_THEMES,
   INITIAL_ACCESS_POINTS,
@@ -43,9 +51,11 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: React.ComponentType<{ 
   { id: 'monitor', label: 'Packet Telemetry', icon: Activity },
   { id: 'wifi', label: 'Wi-Fi & Evil Twin', icon: Wifi },
   { id: 'devices', label: 'Devices & MITM', icon: Radar },
+  { id: 'auditor', label: 'Hardware Auditor', icon: Cpu },
+  { id: 'link', label: 'Hardware Link', icon: Cable },
   { id: 'proxies', label: '300-Node Proxy Mesh', icon: Server },
   { id: 'countermeasures', label: 'Countermeasures', icon: Shield },
-  { id: 'apk', label: 'Android APK Builder', icon: Smartphone },
+  { id: 'apk', label: 'Packages & Transfer', icon: Smartphone },
 ];
 
 function nowTimeStr(): string {
@@ -123,6 +133,7 @@ function createSample(
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('monitor');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const isOnline = useOnlineStatus();
 
   const [graphConfig, setGraphConfig] = useState<GraphConfig>({
     mode: 'waveform',
@@ -136,13 +147,24 @@ export default function App() {
     paused: false,
   });
 
+  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
+
+  useEffect(() => {
+    const onQuotaExceeded = () => setGmpQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
+  }, []);
+
   const [tunnelEncrypted, setTunnelEncrypted] = useState(true);
-  const [multiHopEnabled, setMultiHopEnabled] = useState(false);
+  const [chainMode, setChainMode] = useState<ProxyChainMode>('triple');
   const [activeProxy, setActiveProxy] = useState<ProxyServer>(
     () => PROXY_MESH_300.find((p) => p.city === 'Zurich') || PROXY_MESH_300[0]
   );
   const [entryHopProxy, setEntryHopProxy] = useState<ProxyServer | null>(
     () => PROXY_MESH_300.find((p) => p.city === 'Reykjavik') || PROXY_MESH_300[1]
+  );
+  const [relayHopProxy, setRelayHopProxy] = useState<ProxyServer | null>(
+    () => PROXY_MESH_300.find((p) => p.city === 'Amsterdam') || PROXY_MESH_300[2]
   );
 
   const [scenario, setScenario] = useState<AttackScenarioId>('baseline');
@@ -389,7 +411,7 @@ export default function App() {
       'Info',
       'Full defensive posture verification enforced',
       'All 6 countermeasures armed & tunnel locked',
-      'SentinelNet Core'
+      "Alfred's Security Core"
     );
   };
 
@@ -418,10 +440,13 @@ export default function App() {
           mobileNavOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="h-14 px-5 border-b border-zinc-800 flex items-center justify-between">
-          <span className="font-display text-lg font-bold tracking-tight text-zinc-100 whitespace-nowrap">
-            SentinelNet
-          </span>
+        <div className="h-14 px-4 border-b border-zinc-800 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <BrandLogo sizeClass="w-7 h-7" roundedClass="rounded" />
+            <span className="font-display text-base font-bold tracking-tight text-zinc-100 whitespace-nowrap truncate">
+              Alfred&apos;s Security
+            </span>
+          </div>
           <button
             type="button"
             onClick={() => setMobileNavOpen(false)}
@@ -461,19 +486,50 @@ export default function App() {
           })}
         </nav>
 
-        <div className="p-4 border-t border-zinc-800 text-xs space-y-2">
-          <div className="text-zinc-500">Active Exit Node</div>
-          <div className="font-mono text-zinc-200 truncate">
-            {activeProxy.city} ({activeProxy.code}) · {activeProxy.latencyMs}ms
-          </div>
-          <div className="text-zinc-500 font-mono tabular-nums">
-            {PROXY_MESH_300.length} global nodes indexed
+        <div className="p-4 border-t border-zinc-800 text-xs space-y-2.5">
+          <PWAInstallButton compact />
+          <div>
+            <div className="text-zinc-500">Active Exit Node</div>
+            <div className="font-mono text-zinc-200 truncate mt-0.5">
+              {activeProxy.city} ({activeProxy.code}) · {activeProxy.latencyMs}ms
+            </div>
+            <div className="text-zinc-500 font-mono tabular-nums mt-0.5">
+              {PROXY_MESH_300.length} global nodes indexed
+            </div>
           </div>
         </div>
       </aside>
 
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
+        {gmpQuotaExceeded && (
+          <div
+            role="alert"
+            className="sticky top-0 z-50 px-4 py-2.5 bg-amber-950/95 border-b border-amber-500/40 text-amber-200 text-xs flex items-center justify-between gap-3"
+          >
+            <span>
+              Google Maps Platform quota reached. If you are the app owner, visit{' '}
+              <a
+                href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline font-semibold text-amber-100 hover:text-white"
+              >
+                maps developer site
+              </a>{' '}
+              for instructions to update your account.
+            </span>
+            <button
+              type="button"
+              onClick={() => setGmpQuotaExceeded(false)}
+              aria-label="Dismiss Google Maps quota warning"
+              className="p-1 text-amber-300 hover:text-white shrink-0 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
         {/* Top Bar Contract: Breadcrumb on left + 1 Primary Action on right */}
         <header className="h-14 px-4 sm:px-6 border-b border-zinc-800 bg-[#0A0F0E] flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
@@ -486,7 +542,7 @@ export default function App() {
               <Menu className="w-4 h-4" />
             </button>
             <div className="flex items-center gap-2 text-xs sm:text-sm truncate">
-              <span className="text-zinc-500">SentinelNet</span>
+              <span className="text-zinc-500">Alfred&apos;s Security</span>
               <span className="text-zinc-600" aria-hidden="true">/</span>
               <span className="font-medium text-zinc-100 truncate">
                 {activeTabMeta.label}
@@ -718,11 +774,16 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'auditor' && <HardwareAuditorView />}
+
+          {activeTab === 'link' && <HardwareLinkView />}
+
           {activeTab === 'proxies' && (
             <ProxyMeshView
               activeProxy={activeProxy}
               entryHopProxy={entryHopProxy}
-              multiHopEnabled={multiHopEnabled}
+              relayHopProxy={relayHopProxy}
+              chainMode={chainMode}
               tunnelEncrypted={tunnelEncrypted}
               onSelectProxy={(srv) => {
                 setActiveProxy(srv);
@@ -735,7 +796,8 @@ export default function App() {
                 );
               }}
               onSelectEntryHop={(srv) => setEntryHopProxy(srv)}
-              onToggleMultiHop={(enabled) => setMultiHopEnabled(enabled)}
+              onSelectRelayHop={(srv) => setRelayHopProxy(srv)}
+              onChangeChainMode={(mode) => setChainMode(mode)}
               onToggleTunnel={() => setTunnelEncrypted((v) => !v)}
             />
           )}
@@ -753,6 +815,12 @@ export default function App() {
           {activeTab === 'apk' && <ApkBuilderView />}
         </main>
       </div>
+
+      {!isOnline && (
+        <div className="fixed bottom-4 left-4 z-50 rounded-md border border-amber-500/40 bg-[#0D1211] px-3 py-2 text-xs font-medium text-amber-300 shadow-lg">
+          Offline Mode — Cached console & local tools active
+        </div>
+      )}
     </div>
   );
 }

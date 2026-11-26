@@ -1,16 +1,19 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowRightLeft, Lock, Search, Server, Zap } from 'lucide-react';
+import { Lock, Search, Server, Zap } from 'lucide-react';
 import { PROXY_MESH_300 } from '../data/proxyServers';
 import { ProxyProtocol, ProxyRegion, ProxyServer } from '../types/security';
+import { ProxyChainMap, ProxyChainMode } from './ProxyChainMap';
 
 interface ProxyMeshViewProps {
   activeProxy: ProxyServer;
   entryHopProxy: ProxyServer | null;
-  multiHopEnabled: boolean;
+  relayHopProxy: ProxyServer | null;
+  chainMode: ProxyChainMode;
   tunnelEncrypted: boolean;
   onSelectProxy: (server: ProxyServer) => void;
   onSelectEntryHop: (server: ProxyServer | null) => void;
-  onToggleMultiHop: (enabled: boolean) => void;
+  onSelectRelayHop: (server: ProxyServer | null) => void;
+  onChangeChainMode: (mode: ProxyChainMode) => void;
   onToggleTunnel: () => void;
 }
 
@@ -35,11 +38,13 @@ const PROTOCOLS: Array<'All' | ProxyProtocol> = [
 export const ProxyMeshView: React.FC<ProxyMeshViewProps> = ({
   activeProxy,
   entryHopProxy,
-  multiHopEnabled,
+  relayHopProxy,
+  chainMode,
   tunnelEncrypted,
   onSelectProxy,
   onSelectEntryHop,
-  onToggleMultiHop,
+  onSelectRelayHop,
+  onChangeChainMode,
   onToggleTunnel,
 }) => {
   const [search, setSearch] = useState('');
@@ -81,6 +86,46 @@ export const ProxyMeshView: React.FC<ProxyMeshViewProps> = ({
     return map;
   }, []);
 
+  const chainSummary = useMemo(() => {
+    if (chainMode === 'triple' && entryHopProxy && relayHopProxy) {
+      return `${entryHopProxy.city} (${entryHopProxy.code}) → ${relayHopProxy.city} (${relayHopProxy.code}) → ${activeProxy.city} (${activeProxy.code})`;
+    }
+    if (chainMode === 'double' && entryHopProxy) {
+      return `${entryHopProxy.city} (${entryHopProxy.code}) → ${activeProxy.city} (${activeProxy.code})`;
+    }
+    return `${activeProxy.city}, ${activeProxy.country} (${activeProxy.code})`;
+  }, [chainMode, entryHopProxy, relayHopProxy, activeProxy]);
+
+  const combinedLatencyMs = useMemo(() => {
+    let rtt = activeProxy.latencyMs;
+    if (chainMode !== 'single' && entryHopProxy && entryHopProxy.id !== activeProxy.id) {
+      rtt += entryHopProxy.latencyMs;
+    }
+    if (
+      chainMode === 'triple' &&
+      relayHopProxy &&
+      relayHopProxy.id !== activeProxy.id &&
+      relayHopProxy.id !== entryHopProxy?.id
+    ) {
+      rtt += relayHopProxy.latencyMs;
+    }
+    return rtt;
+  }, [chainMode, entryHopProxy, relayHopProxy, activeProxy]);
+
+  const handleMapSelectEntry = (srv: ProxyServer) => {
+    onSelectEntryHop(srv);
+    if (chainMode === 'single') {
+      onChangeChainMode('double');
+    }
+  };
+
+  const handleMapSelectRelay = (srv: ProxyServer) => {
+    onSelectRelayHop(srv);
+    if (chainMode !== 'triple') {
+      onChangeChainMode('triple');
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Active Tunnel Summary */}
@@ -88,35 +133,40 @@ export const ProxyMeshView: React.FC<ProxyMeshViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <div className="text-xs text-zinc-400">
-              Active Encrypted Proxy Mesh · {PROXY_MESH_300.length} Global Nodes Available
+              Active Encrypted Proxy Mesh · {PROXY_MESH_300.length} Geolocated Global Nodes
             </div>
             <div className="text-base font-semibold text-zinc-100 mt-1 font-mono tabular-nums">
-              {multiHopEnabled && entryHopProxy
-                ? `${entryHopProxy.city} (${entryHopProxy.code}) → ${activeProxy.city} (${activeProxy.code})`
-                : `${activeProxy.city}, ${activeProxy.country} (${activeProxy.code})`}
+              {chainSummary}
             </div>
             <div className="text-xs text-zinc-400 mt-1 font-mono tabular-nums">
-              Endpoint: {activeProxy.endpoint} · Cipher: {activeProxy.protocol} · RTT:{' '}
-              {multiHopEnabled && entryHopProxy
-                ? activeProxy.latencyMs + entryHopProxy.latencyMs
-                : activeProxy.latencyMs}{' '}
-              ms · Load: {activeProxy.loadPct}%
+              Exit: {activeProxy.endpoint} ({activeProxy.lat.toFixed(4)}°, {activeProxy.lng.toFixed(4)}°) · Cipher:{' '}
+              {activeProxy.protocol} · RTT: {combinedLatencyMs} ms · Load: {activeProxy.loadPct}%
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onToggleMultiHop(!multiHopEnabled)}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium border rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                multiHopEnabled
-                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                  : 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
-              }`}
-            >
-              <ArrowRightLeft className="w-3.5 h-3.5" />
-              Double-Hop {multiHopEnabled ? 'Enabled' : 'Off'}
-            </button>
+            <div className="inline-flex rounded-md border border-zinc-700 bg-[#080B0A] p-0.5">
+              {(
+                [
+                  ['single', '1-Hop'],
+                  ['double', '2-Hop'],
+                  ['triple', '3-Hop Chain'],
+                ] as Array<[ProxyChainMode, string]>
+              ).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => onChangeChainMode(mode)}
+                  className={`px-2.5 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
+                    chainMode === mode
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
 
             <button
               type="button"
@@ -142,6 +192,18 @@ export const ProxyMeshView: React.FC<ProxyMeshViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Live Google Map of all 300 Proxy Nodes & Active Proxy Chain */}
+      <ProxyChainMap
+        servers={filteredServers}
+        chainMode={chainMode}
+        entryHop={entryHopProxy}
+        relayHop={relayHopProxy}
+        exitNode={activeProxy}
+        onSelectExit={onSelectProxy}
+        onSelectEntry={handleMapSelectEntry}
+        onSelectRelay={handleMapSelectRelay}
+      />
 
       {/* Filters & Search */}
       <div className="border border-zinc-800 bg-[#0D1211] rounded-lg p-4 space-y-3">
@@ -215,11 +277,11 @@ export const ProxyMeshView: React.FC<ProxyMeshViewProps> = ({
 
       {/* 300-Node Directory Table */}
       <div className="border border-zinc-800 bg-[#0D1211] rounded-lg overflow-hidden">
-        <div className="px-4 py-2.5 border-b border-zinc-800 bg-[#090D0C] flex items-center justify-between text-xs text-zinc-400 tabular-nums">
+        <div className="px-4 py-2.5 border-b border-zinc-800 bg-[#090D0C] flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400 tabular-nums">
           <span>
             Showing {filteredServers.length} of {PROXY_MESH_300.length} encrypted proxy servers
           </span>
-          <span>Click Exit to route traffic, or Entry when Double-Hop is active</span>
+          <span>Assign Exit, Entry (2-Hop), or Relay (3-Hop) on the map or table below</span>
         </div>
 
         <div className="max-h-[480px] overflow-y-auto overflow-x-auto">
@@ -227,7 +289,7 @@ export const ProxyMeshView: React.FC<ProxyMeshViewProps> = ({
             <thead className="sticky top-0 bg-[#090D0C] border-b border-zinc-800 text-zinc-400 font-medium z-10">
               <tr>
                 <th className="py-2.5 px-4">Node</th>
-                <th className="py-2.5 px-4">Location</th>
+                <th className="py-2.5 px-4">Location & Coordinates</th>
                 <th className="py-2.5 px-4">Endpoint</th>
                 <th className="py-2.5 px-4">Protocol</th>
                 <th className="py-2.5 px-4 text-right">Latency</th>
@@ -245,19 +307,26 @@ export const ProxyMeshView: React.FC<ProxyMeshViewProps> = ({
               ) : (
                 filteredServers.map((srv) => {
                   const isExit = activeProxy.id === srv.id;
-                  const isEntry = multiHopEnabled && entryHopProxy?.id === srv.id;
+                  const isEntry = chainMode !== 'single' && entryHopProxy?.id === srv.id;
+                  const isRelay = chainMode === 'triple' && relayHopProxy?.id === srv.id;
                   return (
                     <tr
                       key={srv.id}
                       className={`transition-colors ${
-                        isExit || isEntry ? 'bg-emerald-500/8' : 'hover:bg-zinc-900/50'
+                        isExit || isEntry || isRelay ? 'bg-emerald-500/8' : 'hover:bg-zinc-900/50'
                       }`}
                     >
                       <td className="py-2.5 px-4 font-mono text-zinc-200 whitespace-nowrap">
                         <span className="inline-flex items-center gap-2">
                           <Server
                             className={`w-3.5 h-3.5 ${
-                              isExit ? 'text-emerald-400' : 'text-zinc-500'
+                              isExit
+                                ? 'text-emerald-400'
+                                : isEntry
+                                ? 'text-cyan-400'
+                                : isRelay
+                                ? 'text-amber-400'
+                                : 'text-zinc-500'
                             }`}
                           />
                           {srv.code}
@@ -265,8 +334,8 @@ export const ProxyMeshView: React.FC<ProxyMeshViewProps> = ({
                       </td>
                       <td className="py-2.5 px-4">
                         <div className="font-medium text-zinc-100">{srv.city}</div>
-                        <div className="text-zinc-500">
-                          {srv.country} · {srv.region}
+                        <div className="text-zinc-500 font-mono tabular-nums text-[11px]">
+                          {srv.country} · {srv.lat.toFixed(2)}°, {srv.lng.toFixed(2)}°
                         </div>
                       </td>
                       <td className="py-2.5 px-4 font-mono tabular-nums text-zinc-400">
@@ -294,10 +363,10 @@ export const ProxyMeshView: React.FC<ProxyMeshViewProps> = ({
                       </td>
                       <td className="py-2.5 px-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
-                          {multiHopEnabled && srv.multiHopReady && (
+                          {chainMode !== 'single' && srv.multiHopReady && (
                             <button
                               type="button"
-                              onClick={() => onSelectEntryHop(srv)}
+                              onClick={() => handleMapSelectEntry(srv)}
                               className={`px-2 py-1 text-xs rounded border transition-colors cursor-pointer ${
                                 isEntry
                                   ? 'border-cyan-400/50 bg-cyan-500/15 text-cyan-300'
@@ -305,6 +374,19 @@ export const ProxyMeshView: React.FC<ProxyMeshViewProps> = ({
                               }`}
                             >
                               {isEntry ? 'Entry Active' : 'Set Entry'}
+                            </button>
+                          )}
+                          {chainMode === 'triple' && srv.multiHopReady && (
+                            <button
+                              type="button"
+                              onClick={() => handleMapSelectRelay(srv)}
+                              className={`px-2 py-1 text-xs rounded border transition-colors cursor-pointer ${
+                                isRelay
+                                  ? 'border-amber-400/50 bg-amber-500/15 text-amber-300'
+                                  : 'border-zinc-700 text-zinc-300 hover:border-zinc-500'
+                              }`}
+                            >
+                              {isRelay ? 'Relay Active' : 'Set Relay'}
                             </button>
                           )}
                           <button
@@ -331,3 +413,4 @@ export const ProxyMeshView: React.FC<ProxyMeshViewProps> = ({
     </div>
   );
 };
+

@@ -1,6 +1,8 @@
 {
-  "name": "SentinelNet",
+  "name": "Alfred's Security",
   "description": "Wi-Fi intrusion defense, packet inspection, 300-node encrypted proxy mesh, and Android APK source builder.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

@@ -2,6 +2,8 @@ export type NavTab =
   | 'monitor'
   | 'wifi'
   | 'devices'
+  | 'auditor'
+  | 'link'
   | 'proxies'
   | 'countermeasures'
   | 'apk';
@@ -119,6 +121,8 @@ export interface ProxyServer {
   loadPct: number;
   multiHopReady: boolean;
   obfuscated: boolean;
+  lat: number;
+  lng: number;
 }
 
 export interface CountermeasureRule {

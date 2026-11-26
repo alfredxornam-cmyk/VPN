@@ -64,6 +64,20 @@ android {
         targetSdk = ${config.targetSdk}
         versionCode = 1
         versionName = "${config.versionName}"
+
+        ndk {
+            // Optimized for Tecno Camon 20 (MediaTek Helio G85/G99 64-bit ARM)
+            abiFilters += listOf("arm64-v8a")
+        }
+    }
+
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a")
+            isUniversalApk = false
+        }
     }
 
     buildTypes {
@@ -352,14 +366,97 @@ This bundle contains the Android Kotlin source files, Gradle configuration, and 
    \`\`\`bash
    ./gradlew assembleRelease
    \`\`\`
-5. Install directly onto your Android device over USB debugging:
+5. Install directly onto your Tecno Camon 20 over USB debugging, or send the generated \`app-arm64-v8a-debug.apk\` from Kali Linux:
    \`\`\`bash
-   adb install -r app/build/outputs/apk/debug/app-debug.apk
+   chmod +x build-and-send-kali.sh
+   ./build-and-send-kali.sh
    \`\`\`
+
+## Sending from Kali Linux PC to Tecno Camon 20 (HiOS / Android 13–14)
+1. **Via USB-C ADB (Recommended)**:
+   - On Tecno Camon 20: Settings → My Phone → tap **Build Number** 7 times → Developer Options → enable **USB Debugging**.
+   - Connect via USB-C and run \`adb install -r app/build/outputs/apk/debug/app-arm64-v8a-debug.apk\`.
+2. **Via Local Wi-Fi HTTP + QR (No Cable)**:
+   - Connect Kali Linux and Tecno Camon 20 to the same Wi-Fi network.
+   - Run \`./build-and-send-kali.sh\` and choose option \`2\` (starts Python HTTP server on port \`8080\`).
+   - Open \`http://<KALI_IP>:8080/alfreds-security.apk\` in Chrome on your Tecno Camon 20.
+3. **Sideload on HiOS**:
+   - Tap the downloaded \`.apk\` → Settings → **Allow from this source** → **Install**.
+`;
+
+  const kaliScriptSh = `#!/usr/bin/env bash
+set -euo pipefail
+
+echo "=== ${config.appName} :: Kali Linux -> Tecno Camon 20 Builder ==="
+
+if ! command -v java >/dev/null 2>&1; then
+  echo "[!] Java 17 not found. Install with: sudo apt update && sudo apt install -y openjdk-17-jdk adb python3"
+  exit 1
+fi
+
+echo "[1/3] Compiling arm64-v8a APK..."
+if [ -x "./gradlew" ]; then
+  ./gradlew assembleDebug
+elif command -v gradle >/dev/null 2>&1; then
+  gradle assembleDebug
+else
+  echo "[!] Neither ./gradlew nor gradle found. Open project in Android Studio or run: sudo apt install -y gradle"
+  exit 1
+fi
+
+APK_PATH=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+if [ -z "\${APK_PATH}" ]; then
+  echo "[!] APK output not found."
+  exit 1
+fi
+
+cp "\${APK_PATH}" ./alfreds-security.apk
+echo "[2/3] Built: $(pwd)/alfreds-security.apk ($(du -h ./alfreds-security.apk | cut -f1))"
+
+echo ""
+echo "[3/3] Select transfer method to Tecno Camon 20:"
+echo "  1) USB-C / Wireless ADB install (adb install -r)"
+echo "  2) Local Wi-Fi HTTP server (download directly in Chrome on phone)"
+echo "  3) Bluetooth OBEX push (bluetooth-sendto)"
+read -rp "Choose [1/2/3]: " choice
+
+case "\${choice}" in
+  1)
+    adb devices
+    adb install -r ./alfreds-security.apk
+    echo "[+] Installed ${config.appName} onto Tecno Camon 20."
+    ;;
+  2)
+    KALI_IP=$(hostname -I | awk '{print $1}')
+    echo "[+] Open on Tecno Camon 20 Chrome: http://\${KALI_IP}:8080/alfreds-security.apk"
+    if command -v qrencode >/dev/null 2>&1; then
+      qrencode -t ANSIUTF8 "http://\${KALI_IP}:8080/alfreds-security.apk"
+    fi
+    python3 -m http.server 8080
+    ;;
+  3)
+    bluetooth-sendto ./alfreds-security.apk
+    ;;
+  *)
+    echo "APK ready at $(pwd)/alfreds-security.apk"
+    ;;
+esac
+`;
+
+  const dockerBuildSh = `#!/usr/bin/env bash
+set -euo pipefail
+
+echo "=== Building ${config.appName} (.apk) inside clean Android SDK container ==="
+docker run --rm -v "$(pwd)":/project -w /project mingc/android-build-box:latest bash -c "gradle assembleDebug"
+APK_PATH=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+cp "\${APK_PATH}" ./alfreds-security.apk
+echo "[+] Ready on your laptop: $(pwd)/alfreds-security.apk"
 `;
 
   return [
     { path: 'BUILD_APK.md', content: buildMd },
+    { path: 'build-and-send-kali.sh', content: kaliScriptSh },
+    { path: 'build-apk-docker.sh', content: dockerBuildSh },
     { path: 'app/build.gradle.kts', content: gradleKts },
     { path: 'app/src/main/AndroidManifest.xml', content: manifestXml },
     { path: `app/src/main/java/${pkgPath}/MainActivity.kt`, content: mainActivityKt },
